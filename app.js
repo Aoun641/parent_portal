@@ -1,630 +1,372 @@
-// =============================================================================
-// 1. CREDENTIALS & PASSCODE
-// =============================================================================
-const PARENT_EMAIL   = "father@gmail.com";
-const PARENT_PASS    = "Father2025!";
-const PARENT_PIN     = "1234"; // 4-digit Passcode
+// ==================== PARENT CONFIG & CREDENTIALS ====================
+const FIREBASE_CONFIG = {
+  databaseURL: "https://aounhide-default-rtdb.firebaseio.com"
+};
+
+const PARENT_EMAIL_MASTER = "alibanbhan2015@gmail.com";
+const PARENT_PASS_MASTER = "Muhammadali";
+const PARENT_PIN = "1234";
 const SHARED_ROOM_ID = "private_family_chat_channel_9988";
 
-// =============================================================================
-// 2. FIREBASE INITIALIZATION
-// =============================================================================
-const firebaseConfig = {
-    apiKey: "AIzaSyC0OH-tUZUo-rmIcAeqgvHCfe_Tci3-Vrc",
-    authDomain: "aounhide.firebaseapp.com",
-    databaseURL: "https://aounhide-default-rtdb.firebaseio.com",
-    projectId: "aounhide",
-    storageBucket: "aounhide.firebasestorage.app",
-    messagingSenderId: "287108297596",
-    appId: "1:287108297596:web:5a12b7cce6f190c636eaf9"
-};
+// Register Service Worker
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    console.log("SW registered:", reg.scope);
+  }).catch(err => console.log("SW err:", err));
+}
 
-try {
-    if (!firebase.apps.length) {
-        firebase.initializeApp(firebaseConfig);
-    }
-} catch (e) {
-    console.error("Firebase init:", e);
+// Initialize Firebase
+if (!firebase.apps.length) {
+  firebase.initializeApp(FIREBASE_CONFIG);
 }
 const db = firebase.database();
-
-let roomRef = null;
-let lastRenderedDate = null;
-let audioContext = null;
-let ringtoneInterval = null;
-let enteredPin = "";
-let isListening = false;
-
-// WebRTC Engine Variables
-let peerConnection = null;
-let localStream = null;
-let callTimerInterval = null;
-let callSeconds = 0;
-let currentCallType = "video";
-
-const rtcConfig = {
-    iceServers: [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" }
-    ]
-};
+const roomRef = db.ref("rooms/" + SHARED_ROOM_ID);
+const presenceRef = db.ref("presence");
+const typingRef = roomRef.child("typing");
 
 // DOM Elements
-const authScreen = document.getElementById("auth-screen");
-const pinScreen = document.getElementById("pin-screen");
-const mainApp = document.getElementById("main-app");
-const emailInput = document.getElementById("auth-email");
-const passInput = document.getElementById("auth-pass");
-const authBtn = document.getElementById("auth-btn");
-const authError = document.getElementById("auth-error");
-const manualLockBtn = document.getElementById("manual-lock-btn");
-const resetBtn = document.getElementById("reset-creds-btn");
-const clearAllBtn = document.getElementById("clear-all-btn");
-const cadetStatus = document.getElementById("cadet-status");
-const statusDot = document.getElementById("status-dot");
-const msgContainer = document.getElementById("message-container");
-const msgInput = document.getElementById("message-input");
-const sendBtn = document.getElementById("send-btn");
+const day1Card = document.getElementById("day1Card");
+const day1Form = document.getElementById("day1Form");
+const day1Email = document.getElementById("day1Email");
+const day1Password = document.getElementById("day1Password");
+const day1Error = document.getElementById("day1Error");
 
-// Pin Elements
-const pinDotsContainer = document.getElementById("pin-dots");
-const pinError = document.getElementById("pin-error");
-const pinKeys = document.querySelectorAll(".pin-key");
-const pinDeleteBtn = document.getElementById("pin-delete");
+const pinLockCard = document.getElementById("pinLockCard");
+const pinInput = document.getElementById("pinInput");
+const pinError = document.getElementById("pinError");
+const clearPinBtn = document.getElementById("clearPinBtn");
+const backPinBtn = document.getElementById("backPinBtn");
 
-// Call Elements
-const startAudioCallBtn = document.getElementById("start-audio-call");
-const startVideoCallBtn = document.getElementById("start-video-call");
-const callModal = document.getElementById("call-modal");
-const incomingCallModal = document.getElementById("incoming-call-modal");
-const incomingCallTypeLabel = document.getElementById("incoming-call-type");
-const acceptCallBtn = document.getElementById("accept-call-btn");
-const rejectCallBtn = document.getElementById("reject-call-btn");
-const endCallBtn = document.getElementById("end-call-btn");
-const toggleMicBtn = document.getElementById("toggle-mic-btn");
-const toggleCamBtn = document.getElementById("toggle-cam-btn");
-const localVideo = document.getElementById("local-video");
-const remoteVideo = document.getElementById("remote-video");
-const localVideoContainer = document.getElementById("local-video-container");
-const audioCallPlaceholder = document.getElementById("audio-call-placeholder");
-const callStatusLabel = document.getElementById("call-status-label");
-const callTimer = document.getElementById("call-timer");
+const parentChat = document.getElementById("parentChat");
+const messagesContainer = document.getElementById("messagesContainer");
+const messageForm = document.getElementById("messageForm");
+const messageInput = document.getElementById("messageInput");
+const cadetStatus = document.getElementById("cadetStatus");
+const clearChatBtn = document.getElementById("clearChatBtn");
+const lockNowBtn = document.getElementById("lockNowBtn");
+const testNotifBtn = document.getElementById("testNotifBtn");
+const typingIndicator = document.getElementById("typingIndicator");
 
-// =============================================================================
-// 3. STARTUP & PASSCODE CONTROLLER
-// =============================================================================
+const notifBanner = document.getElementById("notifBanner");
+const enableNotifBtn = document.getElementById("enableNotifBtn");
+const dismissNotifBtn = document.getElementById("dismissNotifBtn");
+
+let isTypingTimeout = null;
+
+// ==================== WORKFLOW INITIALIZATION ====================
 window.addEventListener("DOMContentLoaded", () => {
-    const savedEmail = localStorage.getItem("parent_portal_email");
-    const savedPass  = localStorage.getItem("parent_portal_pass");
+  initNotificationBanner();
 
-    if (savedEmail === PARENT_EMAIL.toLowerCase() && savedPass === PARENT_PASS) {
-        showPinScreen();
-    } else {
-        authScreen.classList.remove("hidden");
-    }
+  const day1Done = localStorage.getItem("parent_day1_authenticated");
+  if (!day1Done) {
+    day1Card.classList.remove("hidden");
+  } else {
+    showPinLock();
+  }
 });
 
-authBtn.addEventListener("click", () => {
-    const enteredEmail = emailInput.value.trim().toLowerCase();
-    const enteredPass = passInput.value.trim();
-
-    if (enteredEmail !== PARENT_EMAIL.toLowerCase() || enteredPass !== PARENT_PASS) {
-        authError.innerText = "Incorrect credentials. Please verify.";
-        authError.classList.remove("hidden");
-        return;
-    }
-
-    authError.classList.add("hidden");
-    localStorage.setItem("parent_portal_email", enteredEmail);
-    localStorage.setItem("parent_portal_pass", enteredPass);
-
-    authScreen.classList.add("hidden");
-    showPinScreen();
-});
-
-function showPinScreen() {
-    enteredPin = "";
-    updatePinDots();
-    authScreen.classList.add("hidden");
-    mainApp.classList.add("hidden");
-    pinScreen.classList.remove("hidden");
-    pinError.classList.add("opacity-0");
-}
-
-pinKeys.forEach(btn => {
-    btn.addEventListener("click", () => {
-        if (enteredPin.length < 4) {
-            enteredPin += btn.getAttribute("data-val");
-            updatePinDots();
-
-            if (enteredPin.length === 4) {
-                verifyPin();
-            }
-        }
-    });
-});
-
-pinDeleteBtn.addEventListener("click", () => {
-    if (enteredPin.length > 0) {
-        enteredPin = enteredPin.slice(0, -1);
-        updatePinDots();
-        pinError.classList.add("opacity-0");
-    }
-});
-
-function updatePinDots() {
-    for (let i = 0; i < 4; i++) {
-        const dot = document.getElementById(`dot-${i}`);
-        if (i < enteredPin.length) {
-            dot.className = "w-3.5 h-3.5 rounded-full bg-[#007AFF] border-2 border-[#007AFF] scale-110 transition-all duration-150";
-        } else {
-            dot.className = "w-3.5 h-3.5 rounded-full border-2 border-slate-300 transition-all duration-150";
-        }
-    }
-}
-
-function verifyPin() {
-    if (enteredPin === PARENT_PIN) {
-        pinScreen.classList.add("hidden");
-        mainApp.classList.remove("hidden");
-        enteredPin = "";
-        connectToRoom();
-    } else {
-        pinDotsContainer.classList.add("shake-animation");
-        pinError.classList.remove("opacity-0");
-
-        for (let i = 0; i < 4; i++) {
-            const dot = document.getElementById(`dot-${i}`);
-            dot.className = "w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-rose-500";
-        }
-
-        setTimeout(() => {
-            enteredPin = "";
-            pinDotsContainer.classList.remove("shake-animation");
-            updatePinDots();
-        }, 600);
-    }
-}
-
+// Auto-lock on app switch/minimize
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden && !mainApp.classList.contains("hidden")) {
-        showPinScreen();
+  if (document.hidden && !parentChat.classList.contains("hidden")) {
+    lockPortal();
+  }
+});
+
+// Day 1 Master Login
+day1Form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const email = day1Email.value.trim().toLowerCase();
+  const pass = day1Password.value;
+
+  if (email === PARENT_EMAIL_MASTER && pass === PARENT_PASS_MASTER) {
+    localStorage.setItem("parent_day1_authenticated", "true");
+    day1Card.classList.add("hidden");
+    showPinLock();
+  } else {
+    day1Error.classList.remove("hidden");
+  }
+});
+
+// PIN Logic
+function showPinLock() {
+  parentChat.classList.add("hidden");
+  pinLockCard.classList.remove("hidden");
+  pinInput.value = "";
+  pinError.classList.add("hidden");
+}
+
+function lockPortal() {
+  presenceRef.child("parent_online").set(false);
+  showPinLock();
+}
+
+lockNowBtn.addEventListener("click", lockPortal);
+
+document.querySelectorAll(".key-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    if (pinInput.value.length < 4) {
+      pinInput.value += btn.innerText.trim();
+      if (pinInput.value.length === 4) evaluatePin();
     }
+  });
 });
 
-manualLockBtn.addEventListener("click", () => {
-    showPinScreen();
+clearPinBtn.addEventListener("click", () => pinInput.value = "");
+backPinBtn.addEventListener("click", () => pinInput.value = pinInput.value.slice(0, -1));
+pinInput.addEventListener("input", () => {
+  if (pinInput.value.length === 4) evaluatePin();
 });
 
-resetBtn.addEventListener("click", () => {
-    if (confirm("Sign out and reset all credentials on this phone?")) {
-        localStorage.removeItem("parent_portal_email");
-        localStorage.removeItem("parent_portal_pass");
-        location.reload();
+function evaluatePin() {
+  if (pinInput.value === PARENT_PIN) {
+    pinLockCard.classList.add("hidden");
+    parentChat.classList.remove("hidden");
+    initParentSession();
+  } else {
+    pinError.classList.remove("hidden");
+    pinInput.value = "";
+  }
+}
+
+// ==================== 100% RELIABLE NOTIFICATION ENGINE ====================
+function initNotificationBanner() {
+  const dismissed = localStorage.getItem("parent_notif_prompt_handled");
+  if (!("Notification" in window)) return;
+
+  // Show banner only if permission is not granted and not yet dismissed
+  if (Notification.permission === "default" && !dismissed) {
+    notifBanner.classList.remove("hidden");
+  }
+}
+
+// Click ALLOW: Always dismiss banner, request permission, play confirmation
+enableNotifBtn.addEventListener("click", async () => {
+  notifBanner.classList.add("hidden");
+  localStorage.setItem("parent_notif_prompt_handled", "true");
+
+  if (!("Notification" in window)) {
+    alert("Mobile notifications are not supported on this browser.");
+    return;
+  }
+
+  try {
+    const res = await Notification.requestPermission();
+    if (res === "granted") {
+      playWhatsAppTone();
+      triggerMobileAlert({ text: "Alerts Activated! You will be notified when Aoun texts." });
     }
-});
-
-// =============================================================================
-// 4. WEBRTC ENGINE (AUDIO & VIDEO CALLS)
-// =============================================================================
-function connectToRoom() {
-    if (isListening) return;
-    isListening = true;
-
-    roomRef = db.ref("rooms/" + SHARED_ROOM_ID);
-
-    const presenceRef = roomRef.child("parent_online");
-    presenceRef.set(true);
-    presenceRef.onDisconnect().set(false);
-
-    roomRef.child("cadet_online").on("value", (snapshot) => {
-        const isOnline = snapshot.val() === true;
-        if (isOnline) {
-            cadetStatus.innerText = "In Computer Lab (Active Now)";
-            cadetStatus.className = "text-[11px] font-semibold text-emerald-500";
-            statusDot.className = "w-2 h-2 rounded-full bg-emerald-500 animate-pulse";
-        } else {
-            cadetStatus.innerText = "Offline (Class / Dorm)";
-            cadetStatus.className = "text-[11px] font-medium text-slate-400";
-            statusDot.className = "w-2 h-2 rounded-full bg-slate-400";
-        }
+  } catch (err) {
+    // Fallback for older WebKit callback
+    Notification.requestPermission((p) => {
+      if (p === "granted") {
+        playWhatsAppTone();
+        triggerMobileAlert({ text: "Alerts Activated! You will be notified when Aoun texts." });
+      }
     });
-
-    listenForMessages();
-    listenForCallSignaling();
-}
-
-startAudioCallBtn.addEventListener("click", () => initiateCall("audio"));
-startVideoCallBtn.addEventListener("click", () => initiateCall("video"));
-
-async function initiateCall(type) {
-    currentCallType = type;
-    setupCallUI(type);
-
-    callStatusLabel.innerText = type === "video" ? "Calling Aoun (Video)..." : "Calling Aoun (Audio)...";
-    callModal.classList.remove("hidden");
-
-    try {
-        localStream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: type === "video" ? { width: { ideal: 640 }, height: { ideal: 480 } } : false
-        });
-        localVideo.srcObject = localStream;
-
-        peerConnection = new RTCPeerConnection(rtcConfig);
-        localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-
-        peerConnection.ontrack = (event) => {
-            remoteVideo.srcObject = event.streams[0];
-            callStatusLabel.innerText = "Connected";
-            startCallTimer();
-        };
-
-        const callRef = roomRef.child("call");
-        peerConnection.onicecandidate = (event) => {
-            if (event.candidate) {
-                callRef.child("parent_candidates").push(event.candidate.toJSON());
-            }
-        };
-
-        const offer = await peerConnection.createOffer();
-        await peerConnection.setLocalDescription(offer);
-
-        await callRef.set({
-            status: "ringing",
-            caller: "parent",
-            type: type,
-            offer: { type: offer.type, sdp: offer.sdp }
-        });
-
-        callRef.child("answer").on("value", async (snapshot) => {
-            const answer = snapshot.val();
-            if (answer && peerConnection && !peerConnection.currentRemoteDescription) {
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
-            }
-        });
-
-        callRef.child("cadet_candidates").on("child_added", async (snapshot) => {
-            const data = snapshot.val();
-            if (data && peerConnection) {
-                try {
-                    await peerConnection.addIceCandidate(new RTCIceCandidate(data));
-                } catch (err) {}
-            }
-        });
-
-    } catch (err) {
-        alert("Camera or Microphone permission is required to make a call.");
-        endCall();
-    }
-}
-
-function listenForCallSignaling() {
-    roomRef.child("call").on("value", (snapshot) => {
-        const callData = snapshot.val();
-        if (!callData) {
-            stopRingtone();
-            incomingCallModal.classList.add("hidden");
-            if (!callModal.classList.contains("hidden")) {
-                cleanUpCallState();
-            }
-            return;
-        }
-
-        if (callData.caller === "cadet" && callData.status === "ringing") {
-            currentCallType = callData.type || "video";
-            incomingCallTypeLabel.innerText = currentCallType === "video" ? "Incoming Video Call" : "Incoming Audio Call";
-            incomingCallModal.classList.remove("hidden");
-            startRingtone();
-        }
-    });
-}
-
-acceptCallBtn.addEventListener("click", async () => {
-    stopRingtone();
-    incomingCallModal.classList.add("hidden");
-    setupCallUI(currentCallType);
-    callStatusLabel.innerText = "Connecting...";
-    callModal.classList.remove("hidden");
-
-    try {
-        localStream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: currentCallType === "video" ? { width: { ideal: 640 }, height: { ideal: 480 } } : false
-        });
-        localVideo.srcObject = localStream;
-
-        peerConnection = new RTCPeerConnection(rtcConfig);
-        localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-
-        peerConnection.ontrack = (event) => {
-            remoteVideo.srcObject = event.streams[0];
-            callStatusLabel.innerText = "Connected";
-            startCallTimer();
-        };
-
-        const callRef = roomRef.child("call");
-        peerConnection.onicecandidate = (event) => {
-            if (event.candidate) {
-                callRef.child("parent_candidates").push(event.candidate.toJSON());
-            }
-        };
-
-        const snapshot = await callRef.once("value");
-        const callData = snapshot.val();
-
-        if (callData && callData.offer) {
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(callData.offer));
-            const answer = await peerConnection.createAnswer();
-            await peerConnection.setLocalDescription(answer);
-
-            await callRef.update({
-                status: "connected",
-                answer: { type: answer.type, sdp: answer.sdp }
-            });
-        }
-
-        callRef.child("cadet_candidates").on("child_added", async (snap) => {
-            const data = snap.val();
-            if (data && peerConnection) {
-                try {
-                    await peerConnection.addIceCandidate(new RTCIceCandidate(data));
-                } catch (e) {}
-            }
-        });
-
-    } catch (e) {
-        alert("Camera or Microphone permission is required on your phone.");
-        endCall();
-    }
+  }
 });
 
-rejectCallBtn.addEventListener("click", () => {
-    stopRingtone();
-    incomingCallModal.classList.add("hidden");
-    if (roomRef) roomRef.child("call").remove();
+dismissNotifBtn.addEventListener("click", () => {
+  notifBanner.classList.add("hidden");
+  localStorage.setItem("parent_notif_prompt_handled", "true");
 });
 
-endCallBtn.addEventListener("click", endCall);
+testNotifBtn.addEventListener("click", () => {
+  playWhatsAppTone();
+  triggerMobileAlert({ text: "Test Alert: Connection to Aoun is active." });
+});
 
-function endCall() {
-    stopRingtone();
-    if (roomRef) {
-        roomRef.child("call").remove();
-    }
-    cleanUpCallState();
+// Pure Web Audio WhatsApp Tone Synthesizer
+function playWhatsAppTone() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(800, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1250, ctx.currentTime + 0.12);
+
+    gain.gain.setValueAtTime(0.35, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch (e) {}
 }
 
-function cleanUpCallState() {
-    if (localStream) {
-        localStream.getTracks().forEach(track => track.stop());
-        localStream = null;
-    }
-    if (peerConnection) {
-        peerConnection.close();
-        peerConnection = null;
-    }
-    if (callTimerInterval) {
-        clearInterval(callTimerInterval);
-        callTimerInterval = null;
-    }
-    callSeconds = 0;
-    callTimer.innerText = "00:00";
-    callModal.classList.add("hidden");
-    localVideo.srcObject = null;
-    remoteVideo.srcObject = null;
-}
+function triggerMobileAlert(msg) {
+  playWhatsAppTone();
 
-function setupCallUI(type) {
-    if (type === "audio") {
-        localVideoContainer.classList.add("hidden");
-        remoteVideo.classList.add("hidden");
-        audioCallPlaceholder.classList.remove("hidden");
-        toggleCamBtn.classList.add("hidden");
+  if ("vibrate" in navigator) {
+    navigator.vibrate([200, 100, 200]);
+  }
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.ready.then(reg => {
+        reg.showNotification("💬 Aoun", {
+          body: msg.text || "New message from Aoun",
+          icon: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
+          badge: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
+          tag: "aoun-chat",
+          renotify: true,
+          vibrate: [200, 100, 200]
+        });
+      });
     } else {
-        localVideoContainer.classList.remove("hidden");
-        remoteVideo.classList.remove("hidden");
-        audioCallPlaceholder.classList.add("hidden");
-        toggleCamBtn.classList.remove("hidden");
+      new Notification("💬 Aoun", {
+        body: msg.text || "New message from Aoun",
+        icon: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png"
+      });
     }
+  }
 }
 
-function startCallTimer() {
-    if (callTimerInterval) clearInterval(callTimerInterval);
-    callSeconds = 0;
-    callTimerInterval = setInterval(() => {
-        callSeconds++;
-        const m = Math.floor(callSeconds / 60).toString().padStart(2, "0");
-        const s = (callSeconds % 60).toString().padStart(2, "0");
-        callTimer.innerText = `${m}:${s}`;
-    }, 1000);
+// ==================== PARENT MESSAGING ====================
+function initParentSession() {
+  setupPresence();
+  setupMessaging();
+  setupTyping();
+  messageInput.focus();
 }
 
-toggleMicBtn.addEventListener("click", () => {
-    if (localStream) {
-        const audioTrack = localStream.getAudioTracks()[0];
-        if (audioTrack) {
-            audioTrack.enabled = !audioTrack.enabled;
-            toggleMicBtn.innerText = audioTrack.enabled ? "🎤" : "🔇";
-            toggleMicBtn.classList.toggle("bg-rose-900", !audioTrack.enabled);
-        }
-    }
-});
+function setupPresence() {
+  const pRef = presenceRef.child("parent_online");
+  pRef.set(true);
+  pRef.onDisconnect().set(false);
 
-toggleCamBtn.addEventListener("click", () => {
-    if (localStream) {
-        const videoTrack = localStream.getVideoTracks()[0];
-        if (videoTrack) {
-            videoTrack.enabled = !videoTrack.enabled;
-            toggleCamBtn.innerText = videoTrack.enabled ? "📹" : "🚫";
-            toggleCamBtn.classList.toggle("bg-rose-900", !videoTrack.enabled);
-        }
-    }
-});
-
-function startRingtone() {
-    stopRingtone();
-    playBeep();
-    ringtoneInterval = setInterval(playBeep, 2000);
+  presenceRef.child("cadet_online").on("value", (snap) => {
+    const online = snap.val() === true;
+    cadetStatus.innerHTML = online 
+      ? `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Online in Lab`
+      : `<span class="w-2 h-2 rounded-full bg-slate-500"></span> Lab Offline`;
+  });
 }
 
-function stopRingtone() {
-    if (ringtoneInterval) {
-        clearInterval(ringtoneInterval);
-        ringtoneInterval = null;
+function setupMessaging() {
+  const messagesRef = roomRef.child("messages");
+
+  // On Message Added
+  messagesRef.on("child_added", (snapshot) => {
+    const key = snapshot.key;
+    const msg = snapshot.val();
+    renderMessage(key, msg);
+
+    if (msg.sender === "cadet") {
+      triggerMobileAlert(msg);
+      if (!msg.read) {
+        messagesRef.child(key).update({ read: true });
+      }
     }
-}
+  });
 
-function playBeep() {
-    try {
-        if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        if (audioContext.state === "suspended") audioContext.resume();
-        const osc = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        osc.connect(gain);
-        gain.connect(audioContext.destination);
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(440, audioContext.currentTime);
-        osc.frequency.setValueAtTime(480, audioContext.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.2, audioContext.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.6);
-        osc.start();
-        osc.stop(audioContext.currentTime + 0.6);
-    } catch (e) {}
-}
-
-// =============================================================================
-// 5. MESSAGING & DELETE / CLEAR CHAT
-// =============================================================================
-sendBtn.addEventListener("click", sendMessage);
-msgInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
+  // On Message Removed
+  messagesRef.on("child_removed", (snapshot) => {
+    const el = document.getElementById(`msg-${snapshot.key}`);
+    if (el) {
+      el.classList.add("scale-95", "opacity-0", "transition-all", "duration-200");
+      setTimeout(() => el.remove(), 200);
     }
-});
+  });
 
-function sendMessage() {
-    const text = msgInput.value.trim();
-    if (!text || !roomRef) return;
+  // On Message Read Status Change
+  messagesRef.on("child_changed", (snapshot) => {
+    const key = snapshot.key;
+    const val = snapshot.val();
+    const tickEl = document.getElementById(`tick-${key}`);
+    if (tickEl && val.read) {
+      tickEl.innerHTML = "✓✓";
+      tickEl.className = "text-[11px] font-bold text-sky-400";
+    }
+  });
 
-    roomRef.child("messages").push({
-        sender: "parent",
-        text: text,
-        timestamp: Date.now()
+  messageForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = messageInput.value.trim();
+    if (!text) return;
+
+    messagesRef.push({
+      sender: "parent",
+      text: text,
+      timestamp: Date.now(),
+      read: false
     });
 
-    msgInput.value = "";
-    msgInput.focus();
+    messageInput.value = "";
+    stopTyping();
+  });
 }
 
-window.deleteMsg = function(msgKey) {
-    if (confirm("Delete this message for everyone?")) {
-        if (roomRef) {
-            roomRef.child("messages").child(msgKey).remove();
-        }
-    }
+function renderMessage(key, msg) {
+  if (document.getElementById(`msg-${key}`)) return;
+
+  const isParent = msg.sender === "parent";
+  const div = document.createElement("div");
+  div.id = `msg-${key}`;
+  div.className = `flex flex-col ${isParent ? "items-end" : "items-start"} transition-all duration-200`;
+
+  const timeStr = new Date(msg.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const tickIcon = msg.read ? `<span id="tick-${key}" class="text-[11px] font-bold text-sky-400">✓✓</span>` : `<span id="tick-${key}" class="text-[11px] font-bold text-slate-400">✓</span>`;
+
+  div.innerHTML = `
+    <div class="group relative max-w-[82%]">
+      <div class="${isParent ? 'bg-blue-600 text-white rounded-2xl rounded-tr-none' : 'bg-slate-800 text-slate-100 rounded-2xl rounded-tl-none'} px-4 py-2.5 shadow-sm">
+        <p class="text-sm leading-relaxed whitespace-pre-wrap select-text break-words">${escapeHtml(msg.text)}</p>
+        <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] ${isParent ? 'text-blue-200' : 'text-slate-400'}">
+          <span>${timeStr}</span>
+          ${isParent ? tickIcon : ''}
+        </div>
+      </div>
+      <button 
+        onclick="deleteMessage('${key}')" 
+        title="Delete message"
+        class="absolute top-1/2 -translate-y-1/2 ${isParent ? '-left-7' : '-right-7'} opacity-0 group-hover:opacity-100 transition p-1 text-xs text-red-400">
+        🗑️
+      </button>
+    </div>
+  `;
+
+  messagesContainer.appendChild(div);
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+
+window.deleteMessage = function(key) {
+  roomRef.child("messages").child(key).remove();
 };
 
-clearAllBtn.addEventListener("click", () => {
-    if (confirm("Clear all chat messages? This cannot be undone.")) {
-        if (roomRef) {
-            roomRef.child("messages").remove();
-            msgContainer.innerHTML = "";
-            lastRenderedDate = null;
-        }
-    }
+clearChatBtn.addEventListener("click", () => {
+  if (confirm("Delete full chat history for both sides?")) {
+    roomRef.child("messages").remove();
+  }
 });
 
-function listenForMessages() {
-    let isInitialLoad = true;
-    roomRef.child("messages").once("value", () => { isInitialLoad = false; });
+// Typing Radar
+messageInput.addEventListener("input", () => {
+  typingRef.child("parent").set(true);
+  clearTimeout(isTypingTimeout);
+  isTypingTimeout = setTimeout(stopTyping, 2000);
+});
 
-    roomRef.child("messages").on("child_added", (snapshot) => {
-        const data = snapshot.val();
-        if (!data) return;
-        renderMessage(snapshot.key, data);
-
-        if (!isInitialLoad && data.sender === "cadet") {
-            playChime();
-        }
-    });
-
-    roomRef.child("messages").on("child_removed", (snapshot) => {
-        const el = document.getElementById("msg-" + snapshot.key);
-        if (el) {
-            el.style.opacity = "0";
-            el.style.transform = "scale(0.9)";
-            el.style.transition = "all 0.25s ease";
-            setTimeout(() => el.remove(), 250);
-        }
-    });
+function stopTyping() {
+  typingRef.child("parent").set(false);
 }
 
-function renderMessage(key, data) {
-    const isParent = data.sender === "parent";
-    const ts = data.timestamp || Date.now();
-    const dateObj = new Date(ts);
-    const dateStr = dateObj.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-    const timeStr = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
-
-    if (lastRenderedDate !== dateStr) {
-        lastRenderedDate = dateStr;
-        const dateBadge = document.createElement("div");
-        dateBadge.className = "flex justify-center my-3";
-        dateBadge.innerHTML = `<span class="bg-slate-200/80 text-slate-600 text-[11px] font-medium px-3 py-0.5 rounded-full shadow-sm">${dateStr}</span>`;
-        msgContainer.appendChild(dateBadge);
+function setupTyping() {
+  typingRef.child("cadet").on("value", (snap) => {
+    if (snap.val() === true) {
+      typingIndicator.classList.remove("hidden");
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    } else {
+      typingIndicator.classList.add("hidden");
     }
-
-    const msgDiv = document.createElement("div");
-    msgDiv.id = "msg-" + key;
-    msgDiv.className = `flex flex-col ${isParent ? "items-end" : "items-start"} mb-2.5 group`;
-
-    msgDiv.innerHTML = `
-        <div class="flex items-center gap-1.5 max-w-[85%] ${isParent ? "flex-row-reverse" : "flex-row"}">
-            <div class="px-4 py-2.5 rounded-2xl text-[13.5px] leading-relaxed shadow-sm ${
-                isParent 
-                    ? "bg-[#007AFF] text-white rounded-br-sm" 
-                    : "bg-white text-slate-800 rounded-bl-sm border border-slate-200/80"
-            }">
-                <div class="whitespace-pre-wrap break-words">${escapeHTML(data.text || "")}</div>
-                <div class="flex items-center justify-end gap-1 text-[10px] ${isParent ? "text-blue-100" : "text-slate-400"} mt-1">
-                    <span>${timeStr}</span>
-                    ${isParent ? '<span class="font-bold text-white">✓✓</span>' : ''}
-                </div>
-            </div>
-
-            <button onclick="window.deleteMsg('${key}')" title="Delete message"
-                class="opacity-0 group-hover:opacity-100 hover:text-rose-500 text-slate-400 text-xs p-1.5 rounded-full transition active:scale-90 cursor-pointer">
-                🗑️
-            </button>
-        </div>
-    `;
-
-    msgContainer.appendChild(msgDiv);
-    msgContainer.scrollTop = msgContainer.scrollHeight;
+  });
 }
 
-function playChime() {
-    try {
-        if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        if (audioContext.state === "suspended") audioContext.resume();
-        const osc = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        osc.connect(gain);
-        gain.connect(audioContext.destination);
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(587.33, audioContext.currentTime);
-        osc.frequency.setValueAtTime(880, audioContext.currentTime + 0.1);
-        gain.gain.setValueAtTime(0.2, audioContext.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.4);
-        osc.start();
-        osc.stop(audioContext.currentTime + 0.4);
-    } catch (e) {}
-}
-
-function escapeHTML(str) {
-    const p = document.createElement("p");
-    p.textContent = str;
-    return p.innerHTML;
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.innerText = str;
+  return d.innerHTML;
 }

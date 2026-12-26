@@ -1,19 +1,18 @@
 {
-  "name": "CadetLink Home",
-  "short_name": "CadetLink",
-  "start_url": "index.html",
+  "name": "Portal",
+  "short_name": "Portal",
+  "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#020617",
+  "background_color": "#090d16",
   "theme_color": "#0f172a",
-  "orientation": "portrait",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
+      "src": "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
+      "src": "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
       "sizes": "512x512",
       "type": "image/png"
     }
