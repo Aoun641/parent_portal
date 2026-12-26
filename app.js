@@ -1,4 +1,16 @@
-// YOUR OFFICIAL FIREBASE KEYS
+// =============================================================================
+// 1. SET YOUR FATHER'S CREDENTIALS & 4-DIGIT PASSCODE HERE
+// =============================================================================
+const PARENT_EMAIL   = "alibanbhan2015@gmail.com";     // <--- Father's Login Email
+const PARENT_PASS    = "alibanbhan786";         // <--- Father's Login Password
+const PARENT_PIN     = "8382";                 // <--- SET 4-DIGIT PASSCODE HERE (e.g. 1234, 7860, etc.)
+
+// SHARED CHANNEL (Matches Cadet Portal exactly)
+const SHARED_ROOM_ID = "private_family_chat_channel_9988";
+
+// =============================================================================
+// 2. FIREBASE CONFIGURATION
+// =============================================================================
 const firebaseConfig = {
     apiKey: "AIzaSyC0OH-tUZUo-rmIcAeqgvHCfe_Tci3-Vrc",
     authDomain: "aounhide.firebaseapp.com",
@@ -9,197 +21,288 @@ const firebaseConfig = {
     appId: "1:287108297596:web:5a12b7cce6f190c636eaf9"
 };
 
-// Initialize Firebase Cloud
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
 
 let roomRef = null;
 let lastRenderedDate = null;
+let audioContext = null;
+let enteredPin = "";
+let isListening = false;
 
-function playMessageChime() {
-    try {
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.1);
-        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.25);
-    } catch (e) {}
-}
+// DOM Elements
+const authScreen = document.getElementById("auth-screen");
+const pinScreen = document.getElementById("pin-screen");
+const mainApp = document.getElementById("main-app");
+const emailInput = document.getElementById("auth-email");
+const passInput = document.getElementById("auth-pass");
+const authBtn = document.getElementById("auth-btn");
+const authError = document.getElementById("auth-error");
+const resetBtn = document.getElementById("reset-creds-btn");
+const manualLockBtn = document.getElementById("manual-lock-btn");
+const cadetStatus = document.getElementById("cadet-status");
+const statusDot = document.getElementById("status-dot");
+const msgContainer = document.getElementById("message-container");
+const msgInput = document.getElementById("message-input");
+const sendBtn = document.getElementById("send-btn");
 
-function getFormattedTime(date = new Date()) {
-    return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-}
+// Pin Elements
+const pinDotsContainer = document.getElementById("pin-dots");
+const pinError = document.getElementById("pin-error");
+const pinKeys = document.querySelectorAll(".pin-key");
+const pinDeleteBtn = document.getElementById("pin-delete");
 
-function getFormattedDayDate(date = new Date()) {
-    const today = new Date();
-    if (date.toDateString() === today.toDateString()) {
-        return "Today";
-    }
-    return date.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'short' });
-}
+// =============================================================================
+// 3. STARTUP & PASSCODE CONTROLLER
+// =============================================================================
+window.addEventListener("DOMContentLoaded", () => {
+    const savedEmail = localStorage.getItem("parent_portal_email");
+    const savedPass  = localStorage.getItem("parent_portal_pass");
 
-function checkAndInjectDateSeparator(container, date = new Date()) {
-    const dateStr = date.toDateString();
-    if (lastRenderedDate !== dateStr) {
-        lastRenderedDate = dateStr;
-        const separator = document.createElement('div');
-        separator.className = 'text-center my-3';
-        separator.innerHTML = `
-            <span class="bg-slate-800/80 text-slate-400 text-[11px] font-semibold px-3 py-1 rounded-full shadow-sm border border-slate-700/50">
-                ${getFormattedDayDate(date)}
-            </span>
-        `;
-        container.appendChild(separator);
-    }
-}
-
-// Auto-Login logic (Persists forever on phone)
-window.addEventListener('DOMContentLoaded', () => {
-    const savedEmail = localStorage.getItem('cadetlink_parent_email');
-    const savedPass = localStorage.getItem('cadetlink_parent_pass');
-
-    if (savedEmail && savedPass) {
-        document.getElementById('login-screen').classList.add('hidden');
-        connectToCloudRoom(savedEmail, savedPass);
-    }
-
-    if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw.js').catch(err => console.log(err));
+    // If day 1 credentials exist, show Passcode Lock directly
+    if (savedEmail === PARENT_EMAIL.toLowerCase() && savedPass === PARENT_PASS) {
+        showPinScreen();
+    } else {
+        // First-time setup screen
+        authScreen.classList.remove("hidden");
     }
 });
 
-function saveAndLogin() {
-    const email = document.getElementById('parent-email').value.trim().toLowerCase();
-    const pass = document.getElementById('parent-pass').value.trim();
+// Day 1 Activation Button
+authBtn.addEventListener("click", () => {
+    const enteredEmail = emailInput.value.trim().toLowerCase();
+    const enteredPass = passInput.value.trim();
 
-    if (!email || !pass) {
-        alert("Please enter both the Family Email and Secret Passkey.");
+    if (enteredEmail !== PARENT_EMAIL.toLowerCase() || enteredPass !== PARENT_PASS) {
+        authError.innerText = "Incorrect credentials. Please verify.";
+        authError.classList.remove("hidden");
         return;
     }
 
-    localStorage.setItem('cadetlink_parent_email', email);
-    localStorage.setItem('cadetlink_parent_pass', pass);
-    document.getElementById('login-screen').classList.add('hidden');
-    connectToCloudRoom(email, pass);
+    authError.classList.add("hidden");
+    localStorage.setItem("parent_portal_email", enteredEmail);
+    localStorage.setItem("parent_portal_pass", enteredPass);
+
+    authScreen.classList.add("hidden");
+    showPinScreen();
+});
+
+// =============================================================================
+// 4. REAL 4-DIGIT PIN KEYPAD LOGIC
+// =============================================================================
+function showPinScreen() {
+    enteredPin = "";
+    updatePinDots();
+    authScreen.classList.add("hidden");
+    mainApp.classList.add("hidden");
+    pinScreen.classList.remove("hidden");
+    pinError.classList.add("opacity-0");
 }
 
-function connectToCloudRoom(email, pass) {
-    const cleanRoomKey = btoa(email + ":::" + pass).replace(/[/+=]/g, "_");
-    roomRef = db.ref("rooms/" + cleanRoomKey);
+pinKeys.forEach(btn => {
+    btn.addEventListener("click", () => {
+        if (enteredPin.length < 4) {
+            enteredPin += btn.getAttribute("data-val");
+            updatePinDots();
 
-    // 1. Live Status: Did Cadet enter or leave the computer lab?
+            if (enteredPin.length === 4) {
+                verifyPin();
+            }
+        }
+    });
+});
+
+pinDeleteBtn.addEventListener("click", () => {
+    if (enteredPin.length > 0) {
+        enteredPin = enteredPin.slice(0, -1);
+        updatePinDots();
+        pinError.classList.add("opacity-0");
+    }
+});
+
+function updatePinDots() {
+    for (let i = 0; i < 4; i++) {
+        const dot = document.getElementById(`dot-${i}`);
+        if (i < enteredPin.length) {
+            dot.className = "w-3.5 h-3.5 rounded-full bg-[#007AFF] border-2 border-[#007AFF] scale-110 transition-all duration-150";
+        } else {
+            dot.className = "w-3.5 h-3.5 rounded-full border-2 border-slate-300 transition-all duration-150";
+        }
+    }
+}
+
+function verifyPin() {
+    if (enteredPin === PARENT_PIN) {
+        // Correct Passcode -> Unlock app!
+        pinScreen.classList.add("hidden");
+        mainApp.classList.remove("hidden");
+        enteredPin = "";
+        connectToRoom();
+    } else {
+        // Wrong Passcode -> Shake & Flash Red
+        pinDotsContainer.classList.add("shake-animation");
+        pinError.classList.remove("opacity-0");
+
+        for (let i = 0; i < 4; i++) {
+            const dot = document.getElementById(`dot-${i}`);
+            dot.className = "w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-rose-500";
+        }
+
+        setTimeout(() => {
+            enteredPin = "";
+            pinDotsContainer.classList.remove("shake-animation");
+            updatePinDots();
+        }, 600);
+    }
+}
+
+// Auto-Lock when switching apps or locking phone screen
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden && !mainApp.classList.contains("hidden")) {
+        showPinScreen();
+    }
+});
+
+// Manual Lock (Lock icon in header)
+manualLockBtn.addEventListener("click", () => {
+    showPinScreen();
+});
+
+// Reset Account (Gear icon in header)
+resetBtn.addEventListener("click", () => {
+    if (confirm("Sign out and reset all credentials on this phone?")) {
+        localStorage.removeItem("parent_portal_email");
+        localStorage.removeItem("parent_portal_pass");
+        location.reload();
+    }
+});
+
+// =============================================================================
+// 5. CHAT CONNECTION & MESSAGING
+// =============================================================================
+function connectToRoom() {
+    if (isListening) return;
+    isListening = true;
+
+    roomRef = db.ref("rooms/" + SHARED_ROOM_ID);
+
+    // Track Cadet lab status
     roomRef.child("cadet_online").on("value", (snapshot) => {
         const isOnline = snapshot.val() === true;
-        updateCadetStatus(isOnline);
+        if (isOnline) {
+            cadetStatus.innerText = "In Computer Lab (Active Now)";
+            cadetStatus.className = "text-[11px] font-semibold text-emerald-500";
+            statusDot.className = "w-2 h-2 rounded-full bg-emerald-500 animate-pulse";
+        } else {
+            cadetStatus.innerText = "Offline (Class / Dorm)";
+            cadetStatus.className = "text-[11px] font-medium text-slate-400";
+            statusDot.className = "w-2 h-2 rounded-full bg-slate-400";
+        }
     });
 
-    // 2. Real-Time Messages from Cadet
-    const stream = document.getElementById('chat-stream');
+    listenForMessages();
+}
+
+sendBtn.addEventListener("click", sendMessage);
+msgInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+    }
+});
+
+function sendMessage() {
+    const text = msgInput.value.trim();
+    if (!text || !roomRef) return;
+
+    roomRef.child("messages").push({
+        sender: "parent",
+        text: text,
+        timestamp: Date.now()
+    });
+
+    msgInput.value = "";
+    msgInput.focus();
+}
+
+function listenForMessages() {
+    let isInitialLoad = true;
+
+    roomRef.child("messages").once("value", () => {
+        isInitialLoad = false;
+    });
+
     roomRef.child("messages").on("child_added", (snapshot) => {
-        const msg = snapshot.val();
-        checkAndInjectDateSeparator(stream, new Date(msg.timestamp || Date.now()));
-        if (msg.sender === "cadet") {
-            appendMessage(msg.text, 'cadet', msg.time);
+        renderMessage(snapshot.val());
+
+        if (!isInitialLoad && snapshot.val().sender === "cadet") {
+            playChime();
         }
     });
 }
 
-function updateCadetStatus(isOnline) {
-    const dot = document.getElementById('cadet-status-dot');
-    const text = document.getElementById('cadet-status-text');
+function renderMessage(data) {
+    const isParent = data.sender === "parent";
+    const dateObj = new Date(data.timestamp);
+    const dateStr = dateObj.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    const timeStr = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 
-    if (isOnline) {
-        dot.className = "absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-emerald-500 border-2 border-slate-900 rounded-full animate-pulse";
-        text.innerHTML = `<span>●</span> <span>In Computer Lab (Active Now)</span>`;
-        text.className = "text-[11px] text-emerald-400 font-medium flex items-center space-x-1";
-    } else {
-        dot.className = "absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-slate-500 border-2 border-slate-900 rounded-full";
-        text.innerHTML = `<span>○</span> <span>Offline (In Parade / Barracks)</span>`;
-        text.className = "text-[11px] text-slate-400 font-medium flex items-center space-x-1";
-    }
-}
-
-function sendParentMessage(e) {
-    if (e) e.preventDefault();
-    const input = document.getElementById('parent-input');
-    const text = input.value.trim();
-    if (!text || !roomRef) return;
-
-    const now = new Date();
-    const timeStr = getFormattedTime(now);
-
-    roomRef.child("messages").push({
-        sender: "parent",
-        text: text,
-        time: timeStr,
-        timestamp: Date.now()
-    });
-
-    appendMessage(text, 'parent', timeStr);
-    input.value = '';
-}
-
-function quickReply(text) {
-    if (!roomRef) return;
-    const now = new Date();
-    const timeStr = getFormattedTime(now);
-
-    roomRef.child("messages").push({
-        sender: "parent",
-        text: text,
-        time: timeStr,
-        timestamp: Date.now()
-    });
-
-    appendMessage(text, 'parent', timeStr);
-}
-
-function appendMessage(text, sender, timeStr) {
-    const stream = document.getElementById('chat-stream');
-    checkAndInjectDateSeparator(stream);
-
-    const div = document.createElement('div');
-
-    if (sender === 'parent') {
-        div.className = "flex flex-col items-end self-end max-w-[85%]";
-        div.innerHTML = `
-            <div class="bg-blue-600 rounded-2xl rounded-tr-xs px-4 py-2.5 text-sm text-white shadow-md shadow-blue-900/20 leading-relaxed">
-                ${escapeHTML(text)}
-            </div>
-            <div class="flex items-center space-x-1 mt-1 mr-1">
-                <span class="text-[10px] text-slate-400">${timeStr}</span>
-                <span class="text-blue-400 font-bold text-xs">✓✓</span>
-            </div>
-        `;
-    } else {
-        div.className = "flex flex-col items-start max-w-[85%]";
-        div.innerHTML = `
-            <div class="bg-slate-800 border border-slate-700/60 rounded-2xl rounded-tl-xs px-4 py-2.5 text-sm text-slate-100 shadow-sm leading-relaxed">
-                ${escapeHTML(text)}
-            </div>
-            <span class="text-[10px] text-slate-500 mt-1 ml-1">${timeStr}</span>
-        `;
-        playMessageChime();
+    // iOS Date Header
+    if (lastRenderedDate !== dateStr) {
+        lastRenderedDate = dateStr;
+        const dateBadge = document.createElement("div");
+        dateBadge.className = "flex justify-center my-3";
+        dateBadge.innerHTML = `<span class="bg-slate-200/80 text-slate-600 text-[11px] font-medium px-3 py-0.5 rounded-full shadow-sm">${dateStr}</span>`;
+        msgContainer.appendChild(dateBadge);
     }
 
-    stream.appendChild(div);
-    stream.scrollTop = stream.scrollHeight;
+    const msgDiv = document.createElement("div");
+    msgDiv.className = `flex flex-col ${isParent ? "items-end" : "items-start"} mb-2.5`;
+
+    msgDiv.innerHTML = `
+        <div class="max-w-[78%] px-4 py-2.5 rounded-2xl text-[13.5px] leading-relaxed shadow-sm ${
+            isParent 
+                ? "bg-[#007AFF] text-white rounded-br-sm" 
+                : "bg-white text-slate-800 rounded-bl-sm border border-slate-200/80"
+        }">
+            <div class="whitespace-pre-wrap break-words">${escapeHTML(data.text)}</div>
+            <div class="flex items-center justify-end gap-1 text-[10px] ${isParent ? "text-blue-100" : "text-slate-400"} mt-1">
+                <span>${timeStr}</span>
+                ${isParent ? '<span class="font-bold text-white">✓✓</span>' : ''}
+            </div>
+        </div>
+    `;
+
+    msgContainer.appendChild(msgDiv);
+    msgContainer.scrollTop = msgContainer.scrollHeight;
 }
 
-function logoutPrompt() {
-    if (confirm("Do you want to reset the connection on this phone?")) {
-        localStorage.clear();
-        location.reload();
-    }
+function playChime() {
+    try {
+        if (!audioContext) {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioContext.state === "suspended") {
+            audioContext.resume();
+        }
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.connect(gain);
+        gain.connect(audioContext.destination);
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(587.33, audioContext.currentTime);
+        osc.frequency.setValueAtTime(880, audioContext.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.2, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.4);
+
+        osc.start();
+        osc.stop(audioContext.currentTime + 0.4);
+    } catch (e) {}
 }
 
 function escapeHTML(str) {
-    return str.replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag));
+    const p = document.createElement("p");
+    p.textContent = str;
+    return p.innerHTML;
 }
