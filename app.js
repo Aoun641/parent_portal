@@ -4,16 +4,10 @@ const FIREBASE_CONFIG = {
 };
 
 const PARENT_EMAIL_MASTER = "alibanbhan2015@gmail.com";
-const PARENT_PASS_MASTER = "Muhammadali";
+const PARENT_PASS_MASTER = "muhammadali";
 const PARENT_PIN = "8382";
 const SHARED_ROOM_ID = "private_family_chat_channel_9988";
-
-// Register Service Worker
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then((reg) => {
-    console.log("SW registered:", reg.scope);
-  }).catch(err => console.log("SW err:", err));
-}
+const VAPID_PUBLIC_KEY = "BNvJq6QxR5pP2fW_zT0M7uL3kY4jH8wE1sA9vB2nC3dE4fG5hI6jK7lM8nO9pQ0rS1tU2vW3xY4z_A5bC6dE7fG=";
 
 // Initialize Firebase
 if (!firebase.apps.length) {
@@ -52,6 +46,45 @@ const enableNotifBtn = document.getElementById("enableNotifBtn");
 const dismissNotifBtn = document.getElementById("dismissNotifBtn");
 
 let isTypingTimeout = null;
+let swRegistration = null;
+
+// ==================== SERVICE WORKER & WEB PUSH SETUP ====================
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    swRegistration = reg;
+    console.log("Service Worker registered");
+  }).catch(err => console.error("SW error:", err));
+}
+
+// Convert base64 VAPID key to Uint8Array for PushManager
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function subscribeFatherToWebPush() {
+  if (!swRegistration || !('PushManager' in window)) return;
+
+  try {
+    let sub = await swRegistration.pushManager.getSubscription();
+    if (!sub) {
+      sub = await swRegistration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+    }
+    // Save this device's push token to Firebase so Cadet portal can reach it anytime
+    await roomRef.child("parent_push_sub").set(JSON.parse(JSON.stringify(sub)));
+  } catch (err) {
+    console.log("Push subscription notice:", err);
+  }
+}
 
 // ==================== WORKFLOW INITIALIZATION ====================
 window.addEventListener("DOMContentLoaded", () => {
@@ -65,7 +98,7 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 });
 
-// Auto-lock on app switch/minimize
+// Auto-lock when father minimizes browser or switches apps
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && !parentChat.classList.contains("hidden")) {
     lockPortal();
@@ -128,39 +161,33 @@ function evaluatePin() {
   }
 }
 
-// ==================== 100% RELIABLE NOTIFICATION ENGINE ====================
+// ==================== NOTIFICATION ALLOW ENGINE ====================
 function initNotificationBanner() {
   const dismissed = localStorage.getItem("parent_notif_prompt_handled");
   if (!("Notification" in window)) return;
 
-  // Show banner only if permission is not granted and not yet dismissed
   if (Notification.permission === "default" && !dismissed) {
     notifBanner.classList.remove("hidden");
   }
 }
 
-// Click ALLOW: Always dismiss banner, request permission, play confirmation
 enableNotifBtn.addEventListener("click", async () => {
   notifBanner.classList.add("hidden");
   localStorage.setItem("parent_notif_prompt_handled", "true");
 
-  if (!("Notification" in window)) {
-    alert("Mobile notifications are not supported on this browser.");
-    return;
-  }
+  if (!("Notification" in window)) return;
 
   try {
     const res = await Notification.requestPermission();
     if (res === "granted") {
       playWhatsAppTone();
-      triggerMobileAlert({ text: "Alerts Activated! You will be notified when Aoun texts." });
+      await subscribeFatherToWebPush();
     }
   } catch (err) {
-    // Fallback for older WebKit callback
     Notification.requestPermission((p) => {
       if (p === "granted") {
         playWhatsAppTone();
-        triggerMobileAlert({ text: "Alerts Activated! You will be notified when Aoun texts." });
+        subscribeFatherToWebPush();
       }
     });
   }
@@ -173,10 +200,16 @@ dismissNotifBtn.addEventListener("click", () => {
 
 testNotifBtn.addEventListener("click", () => {
   playWhatsAppTone();
-  triggerMobileAlert({ text: "Test Alert: Connection to Aoun is active." });
+  if ("vibrate" in navigator) navigator.vibrate([200, 100, 200]);
+  if (swRegistration) {
+    swRegistration.showNotification("💬 Aoun", {
+      body: "Test Alert: Notifications are connected and ready!",
+      icon: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
+      vibrate: [200, 100, 200]
+    });
+  }
 });
 
-// Pure Web Audio WhatsApp Tone Synthesizer
 function playWhatsAppTone() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -197,39 +230,12 @@ function playWhatsAppTone() {
   } catch (e) {}
 }
 
-function triggerMobileAlert(msg) {
-  playWhatsAppTone();
-
-  if ("vibrate" in navigator) {
-    navigator.vibrate([200, 100, 200]);
-  }
-
-  if ("Notification" in window && Notification.permission === "granted") {
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.ready.then(reg => {
-        reg.showNotification("💬 Aoun", {
-          body: msg.text || "New message from Aoun",
-          icon: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
-          badge: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png",
-          tag: "aoun-chat",
-          renotify: true,
-          vibrate: [200, 100, 200]
-        });
-      });
-    } else {
-      new Notification("💬 Aoun", {
-        body: msg.text || "New message from Aoun",
-        icon: "https://cdn-icons-png.flaticon.com/512/1041/1041916.png"
-      });
-    }
-  }
-}
-
 // ==================== PARENT MESSAGING ====================
 function initParentSession() {
   setupPresence();
   setupMessaging();
   setupTyping();
+  subscribeFatherToWebPush();
   messageInput.focus();
 }
 
@@ -249,21 +255,20 @@ function setupPresence() {
 function setupMessaging() {
   const messagesRef = roomRef.child("messages");
 
-  // On Message Added
   messagesRef.on("child_added", (snapshot) => {
     const key = snapshot.key;
     const msg = snapshot.val();
     renderMessage(key, msg);
 
     if (msg.sender === "cadet") {
-      triggerMobileAlert(msg);
+      playWhatsAppTone();
+      if ("vibrate" in navigator) navigator.vibrate([200, 100, 200]);
       if (!msg.read) {
         messagesRef.child(key).update({ read: true });
       }
     }
   });
 
-  // On Message Removed
   messagesRef.on("child_removed", (snapshot) => {
     const el = document.getElementById(`msg-${snapshot.key}`);
     if (el) {
@@ -272,7 +277,6 @@ function setupMessaging() {
     }
   });
 
-  // On Message Read Status Change
   messagesRef.on("child_changed", (snapshot) => {
     const key = snapshot.key;
     const val = snapshot.val();
