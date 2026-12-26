@@ -5,7 +5,7 @@ const FIREBASE_CONFIG = {
 
 const PARENT_EMAIL_MASTER = "alibanbhan2015@gmail.com";
 const PARENT_PASS_MASTER = "Muhammadali";
-const PARENT_PIN = "1234";
+const PARENT_PIN = "8382";
 const SHARED_ROOM_ID = "private_family_chat_channel_9988";
 
 // Register Service Worker
